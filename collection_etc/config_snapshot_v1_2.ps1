@@ -1,6 +1,7 @@
 ﻿# ==============================================================================
-# config_snapshot_v1_1.ps1   v1.1 (2026-10-20)
+# config_snapshot_v1_2.ps1   v1.2 (2026-12-03)
 #
+#   v1.2: Host 의 서버 기본 정보에 CPU Model, CPU Cores (total), CPU Clock Speed (MHz) 행을 더했다 (vCenter 에서 읽음).
 #   v1.1: xlsx 를 Excel 없이 직접 생성하고 판독한다 (Excel COM 미사용). Excel 이 없거나 바쁜 PC 에서도 xlsx 가 나온다.
 #
 #   테스트 전 구성 스냅샷. 호스트 고급 설정, VM 스펙, VM ExtraConfig 는 vCenter 에서 읽고,
@@ -25,6 +26,8 @@
 #
 #   [파일 형식]  세로 배치. 열 = 구분, 항목, 객체 이름(호스트 또는 VM)…
 #     Host : 수집 시각 / 서버 기본 정보 / 서버 구성 정보 > BIOS / 서버 Advanced config / CAT
+#            서버 기본 정보 = ESX Hostname, ESXi Version, CPU Model, CPU (sockets x cores), CPU Cores (total),
+#                             CPU Clock Speed (MHz), Memory (GB)
 #     VM   : 수집 시각 / VM 기본 정보 / vm advanced config / Guest OS / CPU affinity (맨 뒤)
 #     구간마다 첫 행이 "기준 시각 (…)" 이다. 그 구간의 값이 어느 시점 값인지 객체별로 적는다.
 #       기준 시각 (vCenter 조회)          = 이 스크립트가 vCenter 를 조회한 시각 (= 수집 시각)
@@ -42,7 +45,7 @@
 #
 #   사용 예
 #     Connect-VIServer <vCenter>
-#     . .\config_snapshot_v1_1.ps1
+#     . .\config_snapshot_v1_2.ps1
 #     Test-ConfigSnapshot -VMHostName esx01
 #     New-ConfigSnapshot -VMHostName esx01 -OutDir C:\config
 #     New-ConfigSnapshot -VMHostName esx0* -OutDir C:\config -Format xlsx
@@ -236,7 +239,17 @@ function Get-HostSnapshotData {
     $pk = [int]$hw.CpuInfo.NumCpuPackages
     $co = [int]$hw.CpuInfo.NumCpuCores
     $th = [int]$hw.CpuInfo.NumCpuThreads
+    # CPU 모델: vSphere API HostCpuPackage.description (PowerCLI ProcessorType 과 같은 값). 공백이 겹치면 하나로 줄인다
+    $model = ""
+    try { $model = "$($hw.CpuPkg[0].Description)" } catch { }
+    if (-not $model) { $model = "$($VMHost.ProcessorType)" }
+    $d["CPU Model"] = $(if ($model) { ($model -replace '\s+', ' ').Trim() } else { "미수집" })
     $d["CPU (sockets x cores)"] = "$pk x $([int]($co / [math]::Max($pk, 1)))"
+    $d["CPU Cores (total)"] = "$co"
+    # Clock Speed: HostCpuInfo.hz (vCenter 가 보이는 코어당 CPU 속도, MHz 로 반올림). Turbo 로 실제 동작하는 주파수가 아니다
+    $mhz = 0
+    try { $mhz = [math]::Round([double]$hw.CpuInfo.Hz / 1000000, 0) } catch { }
+    $d["CPU Clock Speed (MHz)"] = $(if ($mhz -gt 0) { "$mhz" } else { "미수집" })
     $d["Memory (GB)"] = "$([math]::Round($hw.MemorySize / 1GB, 0))"
     $pp = ""
     try { $pp = "$($VMHost.ExtensionData.Config.PowerSystemInfo.CurrentPolicy.ShortName)" } catch { }
@@ -770,7 +783,7 @@ function New-ConfigSnapshot {
     foreach ($hd in $hostData) { $tCat[$hd.Name] = "$($hd.All[$Global:CfgSnap_CatTimeItem])" }
     $sec = @()
     $sec += @{ Group = "수집 시각"; Items = [ordered]@{ "" = $tVcHost } }
-    $sec += New-Section -Group "서버 기본 정보" -Items @("ESX Hostname", "ESXi Version", "CPU (sockets x cores)", "Memory (GB)") -Objects $hostData -TimeItem $Global:CfgSnap_TimeLabelVc -TimeMap $tVcHost
+    $sec += New-Section -Group "서버 기본 정보" -Items @("ESX Hostname", "ESXi Version", "CPU Model", "CPU (sockets x cores)", "CPU Cores (total)", "CPU Clock Speed (MHz)", "Memory (GB)") -Objects $hostData -TimeItem $Global:CfgSnap_TimeLabelVc -TimeMap $tVcHost
     $sec += New-Section -Group "서버 구성 정보 > BIOS" -Items @("Power Management", "Hyperthreading", "SNC") -Objects $hostData -TimeItem $Global:CfgSnap_TimeLabelVc -TimeMap $tVcHost
     $sec += New-Section -Group "서버 Advanced config" -Items $Global:CfgSnap_HostAdvancedKeys -Objects $hostData -TimeItem $Global:CfgSnap_TimeLabelVc -TimeMap $tVcHost
     $sec += New-Section -Group "CAT" -Items $Global:CfgSnap_CatItems -Objects $hostData -TimeItem $Global:CfgSnap_TimeLabelCat -TimeMap $tCat
