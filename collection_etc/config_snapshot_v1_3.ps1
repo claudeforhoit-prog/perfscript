@@ -1,6 +1,7 @@
 ﻿# ==============================================================================
-# config_snapshot_v1_2.ps1   v1.2 (2026-12-03)
+# config_snapshot_v1_3.ps1   v1.3 (2026-12-03)
 #
+#   v1.3: 파일 이름에 호스트 이름을 넣는다 (config_<호스트>_<yyyyMMdd-HHmm>_host.csv). 직전 파일 비교는 같은 호스트 파일끼리 한다.
 #   v1.2: Host 의 서버 기본 정보에 CPU Model, CPU Cores (total), CPU Clock Speed (MHz) 행을 더했다 (vCenter 에서 읽음).
 #   v1.1: xlsx 를 Excel 없이 직접 생성하고 판독한다 (Excel COM 미사용). Excel 이 없거나 바쁜 PC 에서도 xlsx 가 나온다.
 #
@@ -18,8 +19,9 @@
 #     -VMName <패턴,…>       VM 이름 패턴으로 좁히기 (선택)
 #     -Exclude <패턴,…>      제외할 VM (기본 vCLS*)
 #     -OutDir <폴더>         저장 폴더 (예: C:\config). 생략하면 USER SETTINGS 의 $CfgSnap_OutDirDefault
-#     -Format csv | xlsx     csv(기본): config_<yyyyMMdd-HHmm>_host.csv + config_<yyyyMMdd-HHmm>_vm.csv
-#                            xlsx    : config_<yyyyMMdd-HHmm>.xlsx 한 파일, Host 시트 + VM 시트 (Excel 설치 불필요)
+#     -Format csv | xlsx     csv(기본): config_<호스트>_<yyyyMMdd-HHmm>_host.csv + config_<호스트>_<yyyyMMdd-HHmm>_vm.csv
+#                            xlsx    : config_<호스트>_<yyyyMMdd-HHmm>.xlsx 한 파일, Host 시트 + VM 시트 (Excel 설치 불필요)
+#                            <호스트> = 대상 호스트의 짧은 이름(첫 '.' 앞). 여러 대면 + 로 잇고, 길면 <첫 호스트>+<n>more
 #     -NoOps                 Operations 에 기록하지 않음 (Guest, CAT 읽기는 함)
 #     -OpsHost, -OpsUser, -PassFile, -OpsPassword(SecureString)   USER SETTINGS 대신 쓸 값
 #     -Quiet                 화면 표 생략
@@ -45,7 +47,7 @@
 #
 #   사용 예
 #     Connect-VIServer <vCenter>
-#     . .\config_snapshot_v1_2.ps1
+#     . .\config_snapshot_v1_3.ps1
 #     Test-ConfigSnapshot -VMHostName esx01
 #     New-ConfigSnapshot -VMHostName esx01 -OutDir C:\config
 #     New-ConfigSnapshot -VMHostName esx0* -OutDir C:\config -Format xlsx
@@ -601,19 +603,29 @@ function Read-SnapshotXlsx {
     }
 }
 
+function Get-SnapshotHostTag {
+    # 파일 이름에 넣을 호스트 이름: 짧은 이름(첫 '.' 앞)을 + 로 잇는다. 60자를 넘으면 <첫 호스트>+<나머지 수>more
+    param ([object[]]$Hosts)
+    $names = @($Hosts | ForEach-Object { (("$($_.Name)" -split '\.')[0]) -replace '[^A-Za-z0-9_-]', '-' })
+    $tag = $names -join '+'
+    if ($tag.Length -gt 60) { $tag = "$($names[0])+$($names.Count - 1)more" }
+    return $tag
+}
+
 function Get-PreviousSnapshotRows {
-    # 같은 폴더의 직전 파일을 찾아 행 목록으로. 없으면 $null
-    param ([string]$OutDir, [string]$Format, [string]$Kind, [string]$CurrentFile)
+    # 같은 폴더에서 같은 호스트 이름이 든 직전 파일을 찾아 행 목록으로. 없으면 $null
+    param ([string]$OutDir, [string]$Format, [string]$Kind, [string]$CurrentFile, [string]$HostTag)
+    $ht = [regex]::Escape($HostTag)
     if ($Format -eq "xlsx") {
         $prev = @(Get-ChildItem -LiteralPath $OutDir -Filter "config_*.xlsx" -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -ne $CurrentFile -and $_.Name -match '^config_\d{8}-\d{4}\.xlsx$' } | Sort-Object Name | Select-Object -Last 1)
+            Where-Object { $_.FullName -ne $CurrentFile -and $_.Name -match "^config_${ht}_\d{8}-\d{4}\.xlsx$" } | Sort-Object Name | Select-Object -Last 1)
         if ($prev.Count -eq 0) { return $null }
         $rows = Read-SnapshotXlsx -Path $prev[0].FullName -Sheet $(if ($Kind -eq "host") { "Host" } else { "VM" })
         if ($null -eq $rows) { return $null }
         return [PSCustomObject]@{ Label = $prev[0].Name; Rows = @($rows) }
     }
     $prev = @(Get-ChildItem -LiteralPath $OutDir -Filter "config_*_$Kind.csv" -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -ne $CurrentFile -and $_.Name -match "^config_\d{8}-\d{4}_$Kind\.csv$" } | Sort-Object Name | Select-Object -Last 1)
+        Where-Object { $_.FullName -ne $CurrentFile -and $_.Name -match "^config_${ht}_\d{8}-\d{4}_$Kind\.csv$" } | Sort-Object Name | Select-Object -Last 1)
     if ($prev.Count -eq 0) { return $null }
     $rows = @(Import-Csv -LiteralPath $prev[0].FullName -Encoding (Get-CsvEncoding))
     if ($rows.Count -eq 0) { return $null }
@@ -826,18 +838,19 @@ function New-ConfigSnapshot {
 
     # ---- 6. 파일 ----
     $written = @()
-    $hp = Join-Path $OutDir "config_${stamp}_host.csv"
-    $vp = Join-Path $OutDir "config_${stamp}_vm.csv"
-    $xp = Join-Path $OutDir "config_$stamp.xlsx"
+    $tag = Get-SnapshotHostTag -Hosts $hosts
+    $hp = Join-Path $OutDir "config_${tag}_${stamp}_host.csv"
+    $vp = Join-Path $OutDir "config_${tag}_${stamp}_vm.csv"
+    $xp = Join-Path $OutDir "config_${tag}_${stamp}.xlsx"
     if ($Format -eq "xlsx") {
-        $prevHost = Get-PreviousSnapshotRows -OutDir $OutDir -Format xlsx -Kind host -CurrentFile $xp
-        $prevVm = Get-PreviousSnapshotRows -OutDir $OutDir -Format xlsx -Kind vm -CurrentFile $xp
+        $prevHost = Get-PreviousSnapshotRows -OutDir $OutDir -Format xlsx -Kind host -CurrentFile $xp -HostTag $tag
+        $prevVm = Get-PreviousSnapshotRows -OutDir $OutDir -Format xlsx -Kind vm -CurrentFile $xp -HostTag $tag
         if (Write-SnapshotXlsx -HostRows $hostRows -VmRows $vmRows -Path $xp) { $written += $xp }
         else { Write-Warning "xlsx 작성 실패, csv 로 저장합니다"; $Format = "csv" }
     }
     if ($Format -eq "csv") {
-        $prevHost = Get-PreviousSnapshotRows -OutDir $OutDir -Format csv -Kind host -CurrentFile $hp
-        $prevVm = Get-PreviousSnapshotRows -OutDir $OutDir -Format csv -Kind vm -CurrentFile $vp
+        $prevHost = Get-PreviousSnapshotRows -OutDir $OutDir -Format csv -Kind host -CurrentFile $hp -HostTag $tag
+        $prevVm = Get-PreviousSnapshotRows -OutDir $OutDir -Format csv -Kind vm -CurrentFile $vp -HostTag $tag
         Write-SnapshotCsv -Rows $hostRows -Path $hp
         $written += $hp
         if ($vmRows.Count -gt 0) { Write-SnapshotCsv -Rows $vmRows -Path $vp; $written += $vp }
