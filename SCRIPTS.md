@@ -23,7 +23,7 @@
 | `cpu_affinity/` | `SetVcpuAffinityProfile_v3_12.ps1` | 3.12 | PowerCLI | vCPU affinity 프로파일 적용 |
 | `cpu_affinity/` | `collect_vcpu_placement_v1_0.sh` | 1.0 | ESXi 셸 | vCPU 가 실행되는 pCPU 와 NUMA locality 기록(읽기 전용) |
 | `cpu_affinity/` | `taskset_pin_primesim.sh` | 판 표기 없음 | 게스트 OS | PrimeSim 프로세스를 잡 단위 또는 스레드 단위로 vCPU 에 고정 |
-| `collection_etc/` | `config_snapshot_v1_3.ps1` | 1.3 | PowerCLI | 테스트 전 구성 스냅샷(호스트 CPU 모델, 코어 수, Clock Speed, 고급 설정, VM 스펙, ExtraConfig, 게스트 값, CAT 값) |
+| `collection_etc/` | `config_snapshot_v1_4.ps1` | 1.4 | PowerCLI | 테스트 전 구성 스냅샷(호스트 CPU 모델, 코어 수, Clock Speed, 고급 설정, VM 스펙, ExtraConfig, 게스트 값, CAT 값) |
 | `collection_etc/` | `guest_config_push.sh` | 1.1 | 게스트 OS, BM 호스트 | OS 구성값을 Operations 의 VM 속성 또는 BM 호스트 객체의 속성으로 기록 |
 | `collection_etc/` | `Export-EsxiSettingsReference_v1_0.ps1` | 1.0 | PowerCLI | ESXi Advanced Settings 와 Kernel Settings 전체를 md, csv 로 내보냄 |
 | `collection_etc/` | `primesim_phase_syslog_v4.4.sh` | 4.4 | 게스트 OS | PrimeSim output 로그에서 단계별 elapsed 를 뽑아 syslog 전송 또는 CSV 저장 |
@@ -176,7 +176,9 @@ PowerShell 만 있으면 된다. vCenter 연결과 PowerCLI 가 필요 없다.
 
 ## 5. collection_etc
 
-### config_snapshot_v1_3.ps1
+### config_snapshot_v1_4.ps1
+
+VM 기본 정보 구간(1.4, 2026-12-04): 1.3 까지의 `cores per socket / sockets` 한 행을 엑셀이 날짜로 바꿔 표시해서 `cores per socket`, `sockets` 두 행으로 나눴다. 값을 지정하지 않은 VM 은 두 행 모두 `자동` 이다. 직전 파일 대비 변경점은 직전 파일에 없는 행을 비교하지 않으므로, 1.3 파일과 비교하면 두 행은 변경점에 나오지 않는다.
 
 파일 이름(1.3, 2026-12-03): `config_<호스트>_<yyyyMMdd-HHmm>_host.csv`, `..._vm.csv`, xlsx 는 `config_<호스트>_<yyyyMMdd-HHmm>.xlsx`. `<호스트>` 는 대상 호스트의 짧은 이름이고 여러 대면 `+` 로 잇는다(60자를 넘으면 `<첫 호스트>+<나머지 수>more`). 직전 파일 대비 변경점은 같은 `<호스트>` 의 파일끼리 비교한다. 1.2 까지의 이름(`config_<시각>_host.csv`)으로 저장한 파일은 비교 대상이 아니다.
 

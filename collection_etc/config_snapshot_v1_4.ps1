@@ -1,6 +1,7 @@
 ﻿# ==============================================================================
-# config_snapshot_v1_3.ps1   v1.3 (2026-12-03)
+# config_snapshot_v1_4.ps1   v1.4 (2026-12-04)
 #
+#   v1.4: VM 기본 정보의 cores per socket / sockets 행을 cores per socket, sockets 두 행으로 나눴다 (엑셀이 날짜로 바꾸는 문제)
 #   v1.3: 파일 이름에 호스트 이름을 넣는다 (config_<호스트>_<yyyyMMdd-HHmm>_host.csv). 직전 파일 비교는 같은 호스트 파일끼리 한다.
 #   v1.2: Host 의 서버 기본 정보에 CPU Model, CPU Cores (total), CPU Clock Speed (MHz) 행을 더했다 (vCenter 에서 읽음).
 #   v1.1: xlsx 를 Excel 없이 직접 생성하고 판독한다 (Excel COM 미사용). Excel 이 없거나 바쁜 PC 에서도 xlsx 가 나온다.
@@ -47,7 +48,7 @@
 #
 #   사용 예
 #     Connect-VIServer <vCenter>
-#     . .\config_snapshot_v1_3.ps1
+#     . .\config_snapshot_v1_4.ps1
 #     Test-ConfigSnapshot -VMHostName esx01
 #     New-ConfigSnapshot -VMHostName esx01 -OutDir C:\config
 #     New-ConfigSnapshot -VMHostName esx0* -OutDir C:\config -Format xlsx
@@ -281,7 +282,8 @@ function Get-VmSnapshotData {
     $cps = 0
     try { $cps = [int]$cfg.Hardware.NumCoresPerSocket } catch { }
     $d["cpu"] = "$ncpu"
-    $d["cores per socket / sockets"] = $(if ($cps -gt 0) { "$cps / $([int][math]::Ceiling($ncpu / $cps))" } else { "자동" })
+    $d["cores per socket"] = $(if ($cps -gt 0) { "$cps" } else { "자동" })
+    $d["sockets"] = $(if ($cps -gt 0) { "$([int][math]::Ceiling($ncpu / $cps))" } else { "자동" })
     $d["memory (GB)"] = "$([math]::Round($cfg.Hardware.MemoryMB / 1024, 0))"
     $resMB = 0
     try { $resMB = [int64]$cfg.MemoryAllocation.Reservation } catch { }
@@ -809,7 +811,7 @@ function New-ConfigSnapshot {
         foreach ($vd in $vmData) { $tGuest[$vd.Name] = "$($vd.All[$Global:CfgSnap_GuestTimeItem])" }
         $vsec = @()
         $vsec += @{ Group = "수집 시각"; Items = [ordered]@{ "" = $tVcVm } }
-        $vsec += New-Section -Group "VM 기본 정보" -Items @("host", "role ($($Global:CfgSnap_VmTypeAttr))", "cpu", "cores per socket / sockets", "memory (GB)", "memory reservation", "cpu shares", "mem shares", "latency sensitivity") -Objects $vmData -TimeItem $Global:CfgSnap_TimeLabelVc -TimeMap $tVcVm
+        $vsec += New-Section -Group "VM 기본 정보" -Items @("host", "role ($($Global:CfgSnap_VmTypeAttr))", "cpu", "cores per socket", "sockets", "memory (GB)", "memory reservation", "cpu shares", "mem shares", "latency sensitivity") -Objects $vmData -TimeItem $Global:CfgSnap_TimeLabelVc -TimeMap $tVcVm
         $vsec += New-Section -Group "vm advanced config" -Items $Global:CfgSnap_VmAdvancedKeys -Objects $vmData -TimeItem $Global:CfgSnap_TimeLabelVc -TimeMap $tVcVm
         $vsec += New-Section -Group "Guest OS" -Items $Global:CfgSnap_GuestItems -Objects $vmData -TimeItem $Global:CfgSnap_TimeLabelGuest -TimeMap $tGuest
         # CPU affinity: vcpu 행은 가장 큰 vCPU 수만큼, node 행은 발견된 키 (최소 node0, node1), 마지막 numa.nodeAffinity
